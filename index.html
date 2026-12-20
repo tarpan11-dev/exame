@@ -238,7 +238,7 @@ function render(){
   const all=S.ui.all&&view==='hoje'&&S.subs.length>1;
   const bar=`<div class="tb">${s?`<select id="pick" aria-label="Disciplina">${S.subs.length>1?`<option value="*" ${all?'selected':''}>Todos os exames</option>`:''}${S.subs.map(x=>`<option value="${x.id}" ${x.id===s.id&&!all?'selected':''}>${esc(x.name)}</option>`).join('')}<option value="+">+ Nova disciplina</option></select>`:'<b style="flex:1">Exame à Vista</b>'}<button class="icb" data-cfg aria-label="Definições">${ic(IC.cog)}</button></div>`;
   if(!s){$('top').innerHTML=bar+'<h1>Vamos preparar o teu exame</h1><p style="margin-top:8px">Diz-me o exame e a data. Depois anexas a matéria.</p>';$('main').innerHTML=subForm(null);return}
-  if(all)vTodos(bar);else if(view==='hoje')vHoje(s,bar);else{$('top').innerHTML=bar+`<h1>${{mat:'Matéria',sim:'Simulacro',err:'Caderno de erros'}[view]}</h1>`;({mat:vMat,sim:vSim,err:vErr})[view](s)}
+  if(view==='hoje'){if(all)vTodos(bar);else vHoje(s,bar);$('main').insertAdjacentHTML('beforeend',subjList(s,all))}else{$('top').innerHTML=bar+`<h1>${{mat:'Matéria',sim:'Simulacro',err:'Caderno de erros'}[view]}</h1>`;({mat:vMat,sim:vSim,err:vErr})[view](s)}
 }
 function subForm(s){
   return `<form class="card" id="fSub" data-id="${s?.id||''}"><label>Disciplina ou exame<input name="name" required maxlength="60" placeholder="ex.: Biologia, exame nacional" value="${esc(s?.name||'')}"></label>
@@ -263,6 +263,13 @@ function vHoje(s,bar){
   o.push('<h2>O que já sabes</h2><div class="card">'+topicRows(s)+'</div>');
   $('main').innerHTML=o.join('');
 }
+/* todas as disciplinas à vista, com o botão para juntar mais */
+function subjList(s,all){
+  const L=all?S.subs.filter(x=>!actives().includes(x)):S.subs.slice().sort((a,b)=>a.date<b.date?-1:1);
+  const when=x=>{const n=daysLeft(x);return(n>1?`faltam ${n} dias`:n===1?'é amanhã':n===0?'é hoje':'já passou')+(x.cards.length+x.qs.length?'':', sem matéria')};
+  return (L.length?`<h2>${all?'Fora do plano':'As tuas disciplinas'}</h2><div class="card">${L.map(x=>`<button class="row" data-sel="${x.id}" ${!all&&x===s?'aria-current="true"':''} style="width:100%;text-align:left"><span class="g"><b>${esc(x.name)}</b><br><small>${when(x)}</small></span>${!all&&x===s?'<small>aberta</small>':'<b>Abrir</b>'}</button>`).join('')}</div>`:'')+'<button class="btn alt" data-newsub style="width:100%;margin-top:12px">Juntar outra disciplina</button>';
+}
+const newSub=()=>full(bar('Nova disciplina')+'<div style="margin-top:14px">'+subForm(null)+'</div>');
 const PAL=['#8fd6b5','#ff9d7e','#a9c8ff','#ffe04a','#f0b9ef','#d6e68a'];
 function vTodos(bar){
   const A=allPlan(),R=A.R.slice().sort((a,b)=>a.P.N-b.P.N),col=x=>PAL[R.indexOf(x)%PAL.length],nx=R[0],o=[],L=S.log[today()];
@@ -842,6 +849,7 @@ document.addEventListener('click',async e=>{
   else if(d.wgo)checkWrite(b,d.wgo);
   else if('exam' in d)doExam();
   else if('studyall' in d)startSes(allPlan().R.sort((a,c)=>a.P.N-c.P.N).flatMap(x=>x.Q.items.map(y=>({...y,s:x.s.id}))),'');
+  else if('newsub' in d)newSub();
   else if('all' in d){S.ui.all=true;save();render();scrollTo(0,0)}
   else if(d.sel){S.ui.all=false;S.cur=d.sel;save();render();scrollTo(0,0)}
   else if(d.tot){S.ui.tot=+d.tot;save();render()}
@@ -866,7 +874,7 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('change',async e=>{
   const t=e.target;
-  if(t.id==='pick'){if(t.value==='+'){full(bar('Nova disciplina')+'<div style="margin-top:14px">'+subForm(null)+'</div>');render()}else{S.ui.all=t.value==='*';if(!S.ui.all)S.cur=t.value;pend=[];save();render()}}
+  if(t.id==='pick'){if(t.value==='+'){newSub();render()}else{S.ui.all=t.value==='*';if(!S.ui.all)S.cur=t.value;pend=[];save();render()}}
   else if(t.id==='files'){for(const f of t.files){if(!typeOf(f)){toast(`${f.name}: tipo de ficheiro não suportado.`);continue}if(f.size>20e6){toast(`${f.name} passa dos 20 MB. Divide-o em capítulos.`);continue}if(f.size)pend.push({file:f,name:f.name,size:f.size,role:/exame|prova|teste|frequ[eê]ncia|\bexam/i.test(f.name)?'ex':'mat'})}render()}
   else if(t.id==='imp'&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!Array.isArray(j.subs)||!j.ui)throw 0;for(const[id,x]of Object.entries(j.imgs||{}))await kv('put',new Blob([Uint8Array.from(atob(x),c=>c.charCodeAt(0))],{type:'image/jpeg'}),'i:'+id);delete j.imgs;for(const y of j.subs)for(const f of y.files||[])if(f.id&&!await kv('get','f:'+f.id).catch(()=>null))f.id='';const ui=S.ui;S={...base(),...j,ui:{...ui,mode:j.ui.mode||ui.mode}};await save();closeFull();toast('Cópia importada.')}catch{toast('Este ficheiro não é uma cópia desta app.')}}
 });
