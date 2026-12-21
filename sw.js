@@ -1,6 +1,6 @@
 // Guarda a app no telemóvel para funcionar sem internet.
 // Ao mudar a app, aumenta o número da versão para os telemóveis receberem a nova.
-const C = 'estudo-v5';
+const C = 'estudo-v6';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './katex.min.js'];
 
 self.addEventListener('install', e => {
