@@ -787,7 +787,7 @@ function openTalk(tid){
   full(`${bar('Falar sobre a matéria')}<p style="margin:10px 0 18px">Uma conversa por voz, como numa chamada. Podes interromper quando quiseres.</p>
   <label>Tema<select id="vt"><option value="">Tudo, a começar pelo mais fraco</option>${s.topics.map(t=>`<option value="${t.id}" ${vCfg.t===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label>
   ${Object.entries(VM).map(([k,[n,d]])=>`<button class="opt" data-vm="${k}" aria-pressed="${vCfg.m===k}"><b>${n}</b><br><span class="dim">${d}</span></button>`).join('')}
-  <label style="display:flex;gap:12px;align-items:center;font-weight:400;min-height:44px;margin:4px 0"><input type="checkbox" id="vni" ${vCfg.ni?'checked':''} style="width:24px;height:24px;flex:none">Não me interromper quando há barulho (o professor só para quando ele acabar a frase)</label>
+  <label style="display:flex;gap:12px;align-items:center;font-weight:400;min-height:44px;margin:4px 0"><input type="checkbox" id="vni" ${vCfg.ni?'checked':''} style="width:24px;height:24px;flex:none">Dar-me mais tempo para pensar (o professor espera mais antes de responder quando paro de falar)</label>
   ${gKey()?`<p class="dim" style="margin-top:6px">A tua voz e a matéria do tema são enviadas para a Google. Com auscultadores ouve-se melhor. A IA pode enganar-se: em caso de dúvida, confirma nos teus apontamentos.</p><div class="push"><button class="btn big" data-vgo>Começar a falar</button></div>`:`<div class="warn" style="margin-top:6px">A voz precisa de uma chave do Gemini. A Google só a permite a maiores de 18 anos.</div><div class="push"><button class="btn big" data-vkey>Pôr a chave do Gemini</button></div>`}`);
 }
 /* matéria que a IA recebe: primeiro os erros e o que está fraco, até ~16 mil letras */
@@ -831,8 +831,8 @@ async function vStart(){
     try{v.ac=new AudioContext();v.ac.resume();v.an={};const a=v.ac.createAnalyser();a.fftSize=64;v.ac.createMediaStreamSource(v.mic).connect(a);v.an.me=a}catch{}
     navigator.wakeLock?.request('screen').then(w=>{if(V===v)v.wl=w;else w.release()}).catch(()=>{});
     const gc={thinking_level:'low',speech_config:[{language:'pt-PT'}]},body=x=>({model:'gemini-live-1',store:false,system_instruction:vPrompt(s,txt),tools:[VTOOL,VBOARD()],generation_config:x});
-    let j;try{j=await gPost(GAPI,body({...gc,audio_config:{start_of_speech_sensitivity:'low',end_of_speech_sensitivity:'low',silence_duration_ms:900,prefix_padding_ms:300,activity_handling:vCfg.ni?'no_interruption':'start_of_activity_interrupts'}}))}
-    catch(e){if(e?.status!==400)throw e;v.ev['sem audio_config']=1;j=await gPost(GAPI,body(gc))}
+    let j;try{j=await gPost(GAPI,body({...gc,audio_config:{start_of_speech_sensitivity:'low',end_of_speech_sensitivity:'low',silence_duration_ms:vCfg.ni?1400:900,prefix_padding_ms:300}}))}
+    catch(e){if(e?.status!==400)throw e;v.ev['som recusado: '+String(e.message||'').slice(0,90)]=1;j=await gPost(GAPI,body(gc))}
     if(V!==v)return;if(!j.id)throw new AErr('O serviço não abriu a conversa. Tenta outra vez.');v.id=j.id;
     await vConnect(v);
     if(V===v){v.tm=setInterval(()=>{const c=$('vclock');if(c&&v.t0){const x=Math.floor((Date.now()-v.t0)/1000);c.textContent=pad(Math.floor(x/60))+':'+pad(x%60)}if(Date.now()-v.last>3e5){toast('Desliguei, porque ninguém falou durante 5 minutos.');vEnd()}},1000);vAnim(v)}
@@ -844,9 +844,11 @@ async function vConnect(v){
   pc.ontrack=e=>{if(e.track.kind!=='audio'||V!==v)return;const st=e.streams[0]||new MediaStream([e.track]);v.au.srcObject=st;v.au.play().catch(()=>{});try{const a=v.ac.createAnalyser();a.fftSize=64;v.ac.createMediaStreamSource(st).connect(a);v.an.ai=a}catch{}};
   pc.onconnectionstatechange=()=>{if(V===v&&v.pc===pc&&pc.connectionState==='failed')vAgain(v)};
   const dc=v.dc=pc.createDataChannel('events');dc.binaryType='arraybuffer';
-  dc.onmessage=e=>{if(V!==v||v.dc!==dc)return;let m;try{m=JSON.parse(typeof e.data==='string'?e.data:new TextDecoder().decode(e.data))}catch{return}for(const x of Array.isArray(m.events)?m.events:[m])vEvent(v,x)};
-  dc.onclose=()=>{if(V===v&&v.dc===dc)vAgain(v)};
-  const opened=new Promise((ok,no)=>{dc.onopen=ok;setTimeout(()=>no(new AErr('A ligação de voz não abriu. Algumas redes, como a da escola, bloqueiam-na. Experimenta com dados móveis.')),20000)});opened.catch(()=>{});
+  dc.onmessage=async e=>{if(V!==v||v.dc!==dc)return;v.ev['mensagens']=(v.ev['mensagens']||0)+1;let m,d=e.data;
+    try{if(d instanceof Blob)d=await d.text();m=JSON.parse(typeof d==='string'?d:new TextDecoder().decode(d))}catch{v.ev['mensagens ilegíveis']=(v.ev['mensagens ilegíveis']||0)+1;vDiag(v);return}
+    const L=Array.isArray(m?.events)?m.events:Array.isArray(m)?m:[m];for(const x of L)if(x&&typeof x==='object')try{vEvent(v,x)}catch(er){v.ev['erro: '+String(er.message).slice(0,60)]=1}vDiag(v)};
+  dc.onclose=()=>{v.ev['canal fechou']=(v.ev['canal fechou']||0)+1;if(V===v&&v.dc===dc)vAgain(v)};
+  const opened=new Promise((ok,no)=>{dc.onopen=()=>{v.ev['canal aberto']=(v.ev['canal aberto']||0)+1;vDiag(v);ok()};setTimeout(()=>no(new AErr('A ligação de voz não abriu. Algumas redes, como a da escola, bloqueiam-na. Experimenta com dados móveis.')),20000)});opened.catch(()=>{});
   await pc.setLocalDescription(await pc.createOffer());
   const j=await gPost(`${GAPI}/${encodeURIComponent(v.id)}:webrtc`,{offer_sdp:pc.localDescription.sdp});
   if(V!==v)return;if(!j.answer_sdp)throw new AErr('O serviço não aceitou a ligação de voz.');
@@ -863,10 +865,13 @@ const vReply=(v,m)=>{if(!v.busy){vSend(v,m);return}v.q.push(m);clearTimeout(v.qt
 const vFlush=v=>{clearTimeout(v.qt);const q=v.q.splice(0);for(const m of q)vSend(v,m)};
 const vSend=(v,m)=>{try{if(v.dc?.readyState==='open')v.dc.send(JSON.stringify(m))}catch{}};
 function vEvent(v,x){
-  const k=x.event_type;
+  if(!x.event_type&&!x.type&&x.event&&typeof x.event==='object')x=x.event;
+  const k=x.event_type||x.eventType||x.type||('sem tipo ['+Object.keys(x).slice(0,4).join(',')+']');
+  if(x.transcript_id===undefined&&x.transcriptId!==undefined)x.transcript_id=x.transcriptId;if(x.transcription_type===undefined&&x.transcriptionType)x.transcription_type=x.transcriptionType;if(x.call_id===undefined&&x.callId)x.call_id=x.callId;
   v.ev[k]=(v.ev[k]||0)+1;
   const txt=x.text??x.delta?.text??x.transcript?.text??'';
   if(k==='output.transcript.start'){const o={me:x.source==='user',t:'',p:''};v.tr.set(x.transcript_id,o);v.log.push(o)}
+  else if(k==='output.transcript.delta'&&x.transcription_type==='interim'&&txt===''){const o=v.tr.get(x.transcript_id);if(o){o.p='';vSay(v)}}
   else if(k==='output.transcript.delta'&&typeof txt==='string'&&txt){let o=v.tr.get(x.transcript_id);if(!o){o={me:x.source==='user',t:'',p:''};v.tr.set(x.transcript_id,o);v.log.push(o)}
     /* o provisório tanto pode vir aos bocados como inteiro: se continua o anterior, substitui; senão, junta */
     if(x.transcription_type==='interim')o.p=o.p&&!txt.startsWith(o.p)?o.p+txt:txt;else{o.t+=txt;o.p=''}
@@ -885,6 +890,7 @@ function vEvent(v,x){
   else if(/^interaction\.(completed|cancelled)$/.test(k)){if(v.t0)vEnd()}
   else if(k==='error'){toast('O serviço deu um erro: '+String(x.error?.message||'desconhecido').slice(0,140))}
 }
+const vDiag=v=>{const e=$('vdg');if(!e)return;const c=k=>Object.entries(v.ev).filter(([n])=>n.startsWith(k)).reduce((a,[,n])=>a+n,0);e.textContent=`Da Google: ${v.ev['mensagens']||0} mensagens · legendas ${c('output.transcript.delta')} · quadro ${v.ev['function_call']||0}`};
 const vSt=(v,t)=>{v.st=t==='ouvir'?'Podes falar':t;const e=$('vst');if(e)e.textContent=v.muted?'Microfone desligado':v.st};
 /* legendas: o que a IA está a dizer, em letra grande; por cima, a última frase do aluno */
 const tail=(t,n)=>{t=t.trim();if(t.length<=n)return t;const c=t.slice(-n),i=c.search(/[.!?]\s/);return i>=0&&i<n-40?c.slice(i+2):'…'+c.slice(c.indexOf(' ')+1)};
@@ -897,7 +903,7 @@ function drawTalk(){
   full(`<div class="talk"><div style="display:flex;align-items:center;gap:12px"><h3 style="flex:1;min-width:0">${VM[vCfg.m][0]}<br><small class="dim" style="font-weight:400">${esc(t?.name||v.s.name)}</small></h3><span class="num" id="vclock" style="font-size:22px">00:00</span></div>
   <div class="bwrap"><div id="vboard"></div><div class="bnav" id="vbn"></div></div>
   <div class="subs" id="vsub" aria-label="Legendas"></div>
-  <div class="vstat"><div class="eq off" id="veq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p id="vst" role="status" style="font-weight:700">${esc(v.st)}</p><p class="dim" id="vn" style="text-align:right"></p></div>
+  <div class="vstat"><div class="eq off" id="veq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p id="vst" role="status" style="font-weight:700">${esc(v.st)}</p><p class="dim" id="vn" style="text-align:right"></p></div><p class="dim" id="vdg" style="font-size:.8rem;margin:2px 0 0"></p>
   <div class="push acts"><button class="btn alt" data-vmute aria-pressed="false">Desligar microfone</button><button class="btn" data-vend>Terminar</button></div></div>`);vBoard(v);vSay(v);const n=$('vn');if(n&&v.res.length)n.textContent=pl(v.res.length,'resposta','respostas');
 }
 function vAnim(v){
