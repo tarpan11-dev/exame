@@ -868,7 +868,7 @@ function vEvent(v,x){
   if(!x.event_type&&!x.type&&x.event&&typeof x.event==='object')x=x.event;
   const k=x.event_type||x.eventType||x.type||('sem tipo ['+Object.keys(x).slice(0,4).join(',')+']');
   if(x.transcript_id===undefined&&x.transcriptId!==undefined)x.transcript_id=x.transcriptId;if(x.transcription_type===undefined&&x.transcriptionType)x.transcription_type=x.transcriptionType;if(x.call_id===undefined&&x.callId)x.call_id=x.callId;
-  v.ev[k]=(v.ev[k]||0)+1;
+  v.ev[k]=(v.ev[k]||0)+1;if(/^output\.(transcript|audio)|^function_call/.test(k))v.last=Date.now();
   const txt=x.text??x.delta?.text??x.transcript?.text??'';
   if(k==='output.transcript.start'){const o={me:x.source==='user',t:'',p:''};v.tr.set(x.transcript_id,o);v.log.push(o)}
   else if(k==='output.transcript.delta'&&x.transcription_type==='interim'&&txt===''){const o=v.tr.get(x.transcript_id);if(o){o.p='';vSay(v)}}
@@ -877,7 +877,7 @@ function vEvent(v,x){
     if(x.transcription_type==='interim')o.p=o.p&&!txt.startsWith(o.p)?o.p+txt:txt;else{o.t+=txt;o.p=''}
     v.last=Date.now();v.tries=0;vSay(v)}
   else if(k==='output.transcript.stop'){const o=v.tr.get(x.transcript_id);if(o&&o.p&&!o.t)o.t=o.p;if(o)o.p='';v.tr.delete(x.transcript_id);vSay(v)}
-  else if(k==='output.audio.start'||k==='output.audio.append'||(k==='interaction.status_update'&&x.status&&x.status!=='idle'))v.busy=true
+  else if(k==='output.audio.start'||k==='output.audio.append'||(k==='interaction.status_update'&&x.status&&x.status!=='idle')){v.busy=true;v.last=Date.now()}
   else if((k==='interaction.status_update'&&x.status==='idle')||k==='output.interrupted'){v.busy=false;vFlush(v)}
   else if(k==='function_call'){
     let a=x.arguments||{};if(typeof a==='string')try{a=JSON.parse(a)}catch{a={}}
@@ -910,7 +910,7 @@ function vAnim(v){
   const bars=[...document.querySelectorAll('#veq i')],d=new Uint8Array(32),slow=matchMedia('(prefers-reduced-motion:reduce)').matches;let k=0,spk='';
   const lev=a=>{if(!a)return 0;a.getByteFrequencyData(d);let m=0;for(let i=1;i<16;i++)m+=d[i];return m/15/255};
   const f=()=>{if(V!==v||!bars[0]?.isConnected)return;
-    if(++k%4===0){const ai=lev(v.an?.ai),me=v.muted?0:lev(v.an?.me),who=ai>.04?'ai':me>.1?'me':'';
+    if(++k%4===0){const ai=lev(v.an?.ai),me=v.muted?0:lev(v.an?.me),who=ai>.04?'ai':me>.1?'me':'';if(who)v.last=Date.now();
       const st=v.re?'':who==='ai'?'A falar':who==='me'?'A ouvir-te':'Podes falar';if(!v.re&&st!==spk){spk=st;vSt(v,st)}
       $('veq').className='eq '+(v.muted&&!who?'off':who==='me'?'me':'');if(who)lev(v.an[who]);
       if(!slow)bars.forEach((b,i)=>b.style.transform=`scaleY(${who?Math.max(.14,Math.min(1,d[[7,4,2,5,9][i]]/210)):.14})`)}
