@@ -269,8 +269,10 @@ function board(B,cls=''){
 }
 const figOf=x=>x.img?`<button type="button" class="fig" data-zoom aria-label="Aumentar ou reduzir a figura"><img data-img="${x.img}" alt="Figura da pergunta"></button>`:'';
 const wipe=(...k)=>{for(const x of k)if(x)kv('delete',x).catch(()=>{})};
-const getKey=()=>localStorage.getItem(KEYK+S.ui.prov)||'';
-const gKey=()=>localStorage.getItem(KEYK+'gemini')||'';
+const getKey=()=>(localStorage.getItem(KEYK+S.ui.prov)||'').trim();
+/* chave do Gemini guardada por engano no lugar da Mistral: passa para o sítio certo */
+const fixKeys=()=>{const m=localStorage.getItem(KEYK+'mistral')||'';if(/^\s*AIza/.test(m)){if(!gKey())localStorage.setItem(KEYK+'gemini',m.trim());localStorage.removeItem(KEYK+'mistral');if(S.ui.prov==='mistral'){S.ui.prov='gemini';save()}}};
+const gKey=()=>(localStorage.getItem(KEYK+'gemini')||'').trim();
 /* numa sessão com vários exames, cada item sabe de que disciplina é */
 const cs=()=>{const x=ses&&ses.items[ses.i];return x&&x.s&&S.subs.find(y=>y.id===x.s)||sub()};
 const sub=()=>S.subs.find(s=>s.id===S.cur)||S.subs[0]||null;
@@ -346,6 +348,7 @@ function allPlan(){
 
 /* ---------- ecrãs ---------- */
 function render(){
+  fixKeys();
   document.documentElement.dataset.mode=S.ui.mode;
   document.querySelector('meta[name=theme-color]').content=S.ui.mode==='dark'?'#0f4737':'#12513f';
   const s=sub();
@@ -552,8 +555,9 @@ async function call(url,opt,ctl){
   let r;try{r=await fetch(url,{...opt,signal:ctl?.signal})}catch(e){if(e.name==='AbortError')throw e;throw new AErr('Sem ligação ao serviço. Vê a internet e tenta outra vez.')}
   if(r.ok)return r.json();
   let m='';try{const j=await r.json(),e=Array.isArray(j)?j[0]:j;m=e.error?.message||e.message||e.detail||'';if(typeof m!=='string')m=JSON.stringify(m)}catch{}
-  const e=new AErr(r.status===401||r.status===403||/api key/i.test(m)?'A chave não foi aceite. Confirma-a nas definições; uma chave nova pode demorar um minuto a ficar ativa.':r.status===402?'A conta não tem créditos para usar a API.':r.status===429?'Chegaste ao limite do serviço. Espera um pouco ou tenta amanhã.':r.status===413?'O ficheiro é demasiado grande. Divide-o em capítulos.':`O serviço respondeu com o erro ${r.status}. ${m.slice(0,160)}`);
-  e.status=r.status;throw e;
+  const svc=/mistral/.test(url)?'A Mistral':'O Gemini',bad=r.status===401||r.status===403||/api[ _-]?key/i.test(m);
+  const e=new AErr(bad?`${svc} recusou a chave (${r.status}: ${m.slice(0,120)||'sem detalhes'}). Abre as definições, apaga a chave, cola-a de novo e toca em «Guardar e testar».`:r.status===402?'A conta não tem créditos para usar a API.':r.status===429?'Chegaste ao limite do serviço. Espera um pouco ou tenta amanhã.':r.status===413?'O ficheiro é demasiado grande. Divide-o em capítulos.':`O serviço respondeu com o erro ${r.status}. ${m.slice(0,160)}`);
+  e.key=bad;e.status=r.status;throw e;
 }
 const MODELS=['gemini-helium','gemini-4-hydrogen','gemini-3.8-flash'];
 async function gemini(parts,schema,ctl){
@@ -666,7 +670,7 @@ async function generate(){
   for(let i=0;i<list.length;i++){
     const f=list[i];busy={t:`${f.name} (${i+1} de ${list.length})`,p:Math.round((i+.4)/list.length*100)};if(view==='mat')render();
     try{const rec=await toRec(f.file),j=await readFile(s,f,rec,my);if(my.signal.aborted)break;const fid=uid(),r=merge(s,j,f.name,f.role,{fid,fig:true});if(r.figq.length){busy.t='A recortar figuras de '+f.name;if(view==='mat')render();await addFigs(s,r,[rec]);lost+=r.lost}if(!r.c&&!r.q)throw new AErr('Não saiu nenhuma pergunta nova.');C+=r.c;Q+=r.q;let kept=true;try{await kv('put',rec,'f:'+fid)}catch{kept=false}s.files.push({id:kept?fid:'',n:f.name,role:f.role,at:today(),c:r.c,q:r.q});pend=pend.filter(x=>x!==f);await save()}
-    catch(e){if(my.signal.aborted)break;fail.push(`${f.name}: ${e instanceof AErr?e.message:'correu mal a ler este ficheiro.'}`);if([401,402,403,429].includes(e.status))break}
+    catch(e){if(my.signal.aborted)break;fail.push(`${f.name}: ${e instanceof AErr?e.message:'correu mal a ler este ficheiro.'}`);if(e.key||[401,402,403,429].includes(e.status))break}
   }
   busy=null;ctl=null;render();
   if(fail.length)full(`${bar(C+Q?'Ficou incompleto':'Não consegui ler')}<div class="warn" style="margin-top:14px">${fail.map(esc).join('<br><br>')}</div>${C+Q?`<p>Dos outros ficheiros saíram ${pl(C,'cartão','cartões')} e ${pl(Q,'pergunta','perguntas')}.</p>`:''}<p style="margin-top:10px">Os ficheiros que falharam continuam na lista.</p><div class="push"><button class="btn big" data-x>Fechar</button></div>`);
@@ -1024,7 +1028,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target,v=n=>String(new FormData(f).get(n)??'').trim(),s=sub();
   if(f.id==='fSub'){const x=S.subs.find(y=>y.id===f.dataset.id),o={name:v('name'),date:v('date'),min:Math.max(5,Math.min(300,+v('min')||30))};if(x)Object.assign(x,o);else{const n={id:uid(),...o,files:[],topics:[],cards:[],qs:[],sims:[],style:''};S.subs.push(n);S.cur=n.id;S.ui.all=false;view='hoje';pend=[]}save();closeFull();navigator.storage?.persist?.()}
-  else if(f.id==='fKey'){const k=v('key')||getKey();if(!k){toast('Cola primeiro a chave.');return}localStorage.setItem(KEYK+S.ui.prov,k);const b=f.querySelector('button');b.disabled=true;b.textContent='A testar…';
+  else if(f.id==='fKey'){let k=(v('key')||getKey()).replace(/[\s"'«»`]+/g,'');if(/^AIza/.test(k)&&S.ui.prov!=='gemini'){S.ui.prov='gemini';save();toast('Esta chave é do Gemini: mudei o serviço para Gemini.')}if(!k){toast('Cola primeiro a chave.');return}localStorage.setItem(KEYK+S.ui.prov,k);const b=f.querySelector('button');b.disabled=true;b.textContent='A testar…';
     try{await call(S.ui.prov==='gemini'?'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1':'https://api.mistral.ai/v1/models',{headers:S.ui.prov==='gemini'?{'x-goog-api-key':k}:{authorization:'Bearer '+k}});toast('A chave funciona.')}catch(x){toast(x.message)}if($('fKey'))openCfg()}
   else if(f.id==='fPaste'){try{const r=merge(s,parse(v('t')),'Colado de outra IA','');if(!r.c&&!r.q)throw new AErr('Não encontrei perguntas novas nessa resposta.');s.files.push({n:'Colado de outra IA',role:'mat',at:today(),c:r.c,q:r.q});save();pend=[];view='mat';closeFull();toast(`Criei ${pl(r.c,'cartão','cartões')} e ${pl(r.q,'pergunta','perguntas')}.`)}catch(x){toast(x instanceof AErr?x.message:'Não percebi a resposta. Copia-a toda, do princípio ao fim.')}}
   else if(f.id==='fEd'){const k=f.dataset.k,L=k==='c'?s.cards:s.qs;let x=L.find(y=>y.id===f.dataset.id),t=s.topics.find(y=>norm(y.name)===norm(v('t')));if(!t){t={id:uid(),name:v('t'),w:1};s.topics.push(t)}if(!x){x={id:uid(),src:''};L.push(x)}const im=f.im.files[0];if(x.img&&(im||f.noimg?.checked)){wipe('i:'+x.img);delete x.img}if(im)try{const bl=await shrink(im);x.img=uid();await kv('put',bl,'i:'+x.img)}catch(z){toast(z instanceof AErr?z.message:'Não consegui guardar a figura.')}if(x.q!==v('q')){delete x.xp;delete x.xb}x.t=t.id;x.q=v('q');if(x.k==='mc'){x.o=x.o.map((_,i)=>v('o'+i));x.ok=+v('ok');x.ex=v('ex')}else x.a=v('a');tidy(s);save();render();openTopic(t.id)}
